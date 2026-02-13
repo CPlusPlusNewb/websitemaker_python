@@ -1,17 +1,39 @@
-#HTML generator - creates the portfolio viewer page
 import os
 import json
 
-def make_index_html(base_dir="."):    
-    # scan for project folders
-    folders = {}
-    for f in os.listdir(base_dir):
-        path = os.path.join(base_dir, f)
-        if os.path.isdir(path) and not f.startswith('.'):
-            files = [fi for fi in os.listdir(path) if os.path.isfile(os.path.join(path, fi))]
-            folders[f] = files
+def scan_folders(base_dir="."):
+    structure = {}
     
-    folders_json = json.dumps(folders)
+    for item in os.listdir(base_dir):
+        item_path = os.path.join(base_dir, item)
+        
+        if os.path.isdir(item_path) and not item.startswith('.'):
+            structure[item] = {
+                'type': 'folder',
+                'items': {}
+            }
+            
+            for sub_item in os.listdir(item_path):
+                sub_path = os.path.join(item_path, sub_item)
+                
+                if os.path.isdir(sub_path) and not sub_item.startswith('.'):
+                    sub_files = [f for f in os.listdir(sub_path) 
+                                if os.path.isfile(os.path.join(sub_path, f))]
+                    structure[item]['items'][sub_item] = {
+                        'type': 'subfolder',
+                        'files': sub_files
+                    }
+                elif os.path.isfile(sub_path):
+                    if 'files' not in structure[item]:
+                        structure[item]['files'] = []
+                    structure[item]['files'].append(sub_item)
+    
+    return structure
+
+def make_index_html(base_dir="."):
+    
+    structure = scan_folders(base_dir)
+    structure_json = json.dumps(structure)
     
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -27,9 +49,9 @@ body {{
   background: #0a0a0a;
   color: #fff;
   overflow-x: hidden;
+  position: relative;
 }}
 
-/* nav tabs */
 .nav {{
   position: fixed;
   top: 0;
@@ -46,7 +68,6 @@ body {{
   overflow-x: auto;
 }}
 
-/* rainbow line under nav */
 .rainbow-line {{
   position: fixed;
   top: 60px;
@@ -83,13 +104,41 @@ body {{
 .nav button:hover {{ color: #fff; background: rgba(255,255,255,0.05); }}
 .nav button.active {{ color: #fff; background: rgba(168,85,247,0.2); }}
 
-/* main content */
 .container {{
   margin-top: 61px;
   padding: 30px 20px;
   max-width: 1200px;
   margin-left: auto;
   margin-right: auto;
+  position: relative;
+  z-index: 1;
+}}
+
+.breadcrumb {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  font-size: 14px;
+  color: #999;
+}}
+
+.breadcrumb-item {{
+  cursor: pointer;
+  transition: color 0.2s;
+}}
+
+.breadcrumb-item:hover {{
+  color: #a855f7;
+}}
+
+.breadcrumb-separator {{
+  color: #555;
+}}
+
+.breadcrumb-current {{
+  color: #a855f7;
+  font-weight: 600;
 }}
 
 .section {{
@@ -133,12 +182,21 @@ body {{
   transform: translateY(-2px);
 }}
 
+.file-item.subfolder {{
+  background: #1e1e2e;
+  border-color: #444;
+}}
+
+.file-item.subfolder:hover {{
+  background: #2a2a3a;
+  border-color: #a855f7;
+}}
+
 .file-icon {{
   font-size: 20px;
   flex-shrink: 0;
 }}
 
-/* file viewer modal */
 .modal {{
   position: fixed;
   top: 0;
@@ -255,7 +313,6 @@ body {{
   object-fit: contain;
 }}
 
-/* scrollbar */
 ::-webkit-scrollbar {{ width: 10px; }}
 ::-webkit-scrollbar-track {{ background: #0a0a0a; }}
 ::-webkit-scrollbar-thumb {{ 
@@ -283,14 +340,15 @@ body {{
 </div>
 
 <script>
-const folders = {folders_json};
-let currentTab = Object.keys(folders)[0];
+const structure = {structure_json};
+let currentTab = Object.keys(structure)[0];
+let currentSubfolder = null;
 let currentFile = null;
 let viewMode = 'code';
 
 function renderNav() {{
   const nav = document.getElementById('nav');
-  nav.innerHTML = Object.keys(folders).map(tab => 
+  nav.innerHTML = Object.keys(structure).map(tab => 
     `<button class="${{tab === currentTab ? 'active' : ''}}" 
              onclick="switchTab('${{tab}}')">${{tab}}</button>`
   ).join('');
@@ -298,20 +356,79 @@ function renderNav() {{
 
 function renderContent() {{
   const content = document.getElementById('content');
-  content.innerHTML = Object.keys(folders).map(tab => `
-    <div class="section ${{tab === currentTab ? 'active' : ''}}" data-tab="${{tab}}">
-      <h2 style="margin-bottom: 16px; color: #a855f7;">${{tab}}</h2>
-      <div class="file-grid">
-        ${{folders[tab].map(file => {{
-          const icon = getFileIcon(file);
-          return `<div class="file-item" onclick="openFile('${{tab}}', '${{file}}')">
-            <span class="file-icon">${{icon}}</span>
-            <span>${{file}}</span>
-          </div>`;
-        }}).join('')}}
+  content.innerHTML = Object.keys(structure).map(tab => {{
+    const folder = structure[tab];
+    const isActive = tab === currentTab;
+    
+    return `
+      <div class="section ${{isActive ? 'active' : ''}}" data-tab="${{tab}}">
+        <div class="breadcrumb" id="breadcrumb-${{tab}}">
+          <span class="breadcrumb-current">${{tab}}</span>
+        </div>
+        <div class="file-grid" id="grid-${{tab}}">
+          ${{renderFolderContent(tab, folder)}}
+        </div>
       </div>
-    </div>
-  `).join('');
+    `;
+  }}).join('');
+}}
+
+function renderFolderContent(tabName, folder) {{
+  let html = '';
+  
+  if (folder.files && folder.files.length > 0) {{
+    html += folder.files.map(file => {{
+      const icon = getFileIcon(file);
+      return `<div class="file-item" onclick="openFile('${{tabName}}', '${{file}}')">
+        <span class="file-icon">${{icon}}</span>
+        <span>${{file}}</span>
+      </div>`;
+    }}).join('');
+  }}
+  
+  if (folder.items) {{
+    html += Object.keys(folder.items).map(subName => {{
+      return `<div class="file-item subfolder" onclick="openSubfolder('${{tabName}}', '${{subName}}')">
+        <span class="file-icon">📁</span>
+        <span>${{subName}}</span>
+      </div>`;
+    }}).join('');
+  }}
+  
+  return html;
+}}
+
+function openSubfolder(tabName, subName) {{
+  currentSubfolder = {{ tab: tabName, sub: subName }};
+  const folder = structure[tabName];
+  const subfolder = folder.items[subName];
+  
+  const breadcrumb = document.getElementById(`breadcrumb-${{tabName}}`);
+  breadcrumb.innerHTML = `
+    <span class="breadcrumb-item" onclick="closeSubfolder('${{tabName}}')">${{tabName}}</span>
+    <span class="breadcrumb-separator">›</span>
+    <span class="breadcrumb-current">${{subName}}</span>
+  `;
+  
+  const grid = document.getElementById(`grid-${{tabName}}`);
+  grid.innerHTML = subfolder.files.map(file => {{
+    const icon = getFileIcon(file);
+    return `<div class="file-item" onclick="openFile('${{tabName}}/${{subName}}', '${{file}}')">
+      <span class="file-icon">${{icon}}</span>
+      <span>${{file}}</span>
+    </div>`;
+  }}).join('');
+}}
+
+function closeSubfolder(tabName) {{
+  currentSubfolder = null;
+  const folder = structure[tabName];
+  
+  const breadcrumb = document.getElementById(`breadcrumb-${{tabName}}`);
+  breadcrumb.innerHTML = `<span class="breadcrumb-current">${{tabName}}</span>`;
+  
+  const grid = document.getElementById(`grid-${{tabName}}`);
+  grid.innerHTML = renderFolderContent(tabName, folder);
 }}
 
 function getFileIcon(file) {{
@@ -327,10 +444,13 @@ function getFileIcon(file) {{
 
 function switchTab(tab) {{
   currentTab = tab;
+  currentSubfolder = null;
   document.querySelectorAll('.nav button').forEach(btn => btn.classList.remove('active'));
   event.target.classList.add('active');
   document.querySelectorAll('.section').forEach(sec => sec.classList.remove('active'));
   document.querySelector(`[data-tab="${{tab}}"]`).classList.add('active');
+  
+  closeSubfolder(tab);
 }}
 
 async function openFile(folder, file) {{
@@ -346,7 +466,7 @@ async function openFile(folder, file) {{
   if (imgExts.includes(ext)) {{
     showImage(folder, file);
   }} else {{
-    const content = await loadFile(folder, file);
+    const content = await loadRawFile(folder, file);
     showCode(content, previewExts.includes(ext) ? folder + '/' + file : null);
   }}
   
@@ -356,6 +476,21 @@ async function openFile(folder, file) {{
   setTimeout(() => {{
     modal.classList.add('show');
   }}, 10);
+}}
+
+async function loadRawFile(folder, file) {{
+  try {{
+    const res = await fetch(`./${{folder}}/${{file}}?raw=${{Date.now()}}`);
+    const text = await res.text();
+    
+    if (file.endsWith('.php') && !text.includes('<?php')) {{
+      return '// Warning: Could not retrieve raw PHP source\\n// Server may have executed the file\\n\\n' + text;
+    }}
+    
+    return text;
+  }} catch {{
+    return '// Error loading file';
+  }}
 }}
 
 async function loadFile(folder, file) {{
@@ -374,9 +509,13 @@ function showCode(content, previewUrl = null) {{
   const display = document.getElementById('fileDisplay');
   display.innerHTML = `<pre>${{escapeHtml(content)}}</pre>`;
   
+  const fileName = document.getElementById('fileName').textContent;
+  const isPhp = fileName.toLowerCase().endsWith('.php');
+  
   const buttons = document.getElementById('modalButtons');
   buttons.innerHTML = `
-    ${{previewUrl ? `<button class="btn btn-secondary" onclick="togglePreview('${{previewUrl}}')">Preview</button>` : ''}}
+    ${{previewUrl ? `<button class="btn btn-secondary" onclick="togglePreview('${{previewUrl}}')">Preview HTML</button>` : ''}}
+    ${{isPhp ? `<button class="btn btn-secondary" onclick="runPhp('${{currentFile.folder}}', '${{currentFile.file}}')">Run PHP</button>` : ''}}
     <button class="btn btn-primary" onclick="closeModal()">Close</button>
   `;
 }}
@@ -400,16 +539,67 @@ function togglePreview(url) {{
     viewMode = 'preview';
     modalContent.className = 'modal-content preview';
     display.innerHTML = `<iframe src="./${{url}}"></iframe>`;
-    document.querySelector('#modalButtons button').textContent = 'View Code';
+    
+    const buttons = document.getElementById('modalButtons');
+    buttons.innerHTML = `
+      <button class="btn btn-secondary" onclick="togglePreview('${{url}}')">View Code</button>
+      <button class="btn btn-primary" onclick="closeModal()">Close</button>
+    `;
   }} else {{
     viewMode = 'code';
     openFile(currentFile.folder, currentFile.file);
   }}
 }}
 
+async function runPhp(folder, file) {{
+  const modalContent = document.getElementById('modalContent');
+  const display = document.getElementById('fileDisplay');
+  
+  if (viewMode === 'code') {{
+    viewMode = 'php-output';
+    modalContent.className = 'modal-content preview';
+    
+    display.innerHTML = '<div style="padding: 20px; text-align: center; color: #fff;">Running PHP...</div>';
+    
+    try {{
+      const url = `./${{folder}}/${{file}}`;
+      const response = await fetch(url);
+      const output = await response.text();
+      
+      const iframe = document.createElement('iframe');
+      iframe.style.width = '100%';
+      iframe.style.height = '70vh';
+      iframe.style.border = 'none';
+      iframe.style.borderRadius = '6px';
+      iframe.style.background = '#fff';
+      display.innerHTML = '';
+      display.appendChild(iframe);
+      
+      const doc = iframe.contentDocument || iframe.contentWindow.document;
+      doc.open();
+      doc.write(output);
+      doc.close();
+    }} catch (error) {{
+      display.innerHTML = `<div style="padding: 20px; color: red;">Error running PHP: ${{error.message}}</div>`;
+    }}
+    
+    const buttons = document.getElementById('modalButtons');
+    buttons.innerHTML = `
+      <button class="btn btn-secondary" onclick="viewPhpCode()">View Code</button>
+      <button class="btn btn-primary" onclick="closeModal()">Close</button>
+    `;
+  }} else {{
+    viewPhpCode();
+  }}
+}}
+
+function viewPhpCode() {{
+  viewMode = 'code';
+  openFile(currentFile.folder, currentFile.file);
+}}
+
 function closeModal() {{
   const modal = document.getElementById('modal');
-  const content = modal.querySelector('.modal-content');
   
   modal.classList.remove('show');
   

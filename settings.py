@@ -1,7 +1,7 @@
 #Settings persistence - save and load user preferences
 import os
 
-SETTINGS_FILE = "portfolio_settings.txt"
+SETTINGS_FILE = "settings.txt"
 
 def save_settings(port, webroot):
     script_dir = os.path.dirname(os.path.abspath(__file__))
